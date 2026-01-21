@@ -1,0 +1,459 @@
+BUTTON.C
+/*
+ * button.c
+ *
+ *  Created on: Jan 19, 2026
+ *      Author: qdm2.anam
+ */
+
+#include "button.h"
+#include "global.h"
+//định nghĩa nút nhấn
+#define BUTTON_USER_PORT  GPIOA
+#define BUTTON_USER_PIN  GPIO_PIN_0
+
+#define BTN_UP_PORT   GPIOC
+#define BTN_UP_PIN    GPIO_PIN_4
+
+#define BTN_DOWN_PORT GPIOC
+#define BTN_DOWN_PIN  GPIO_PIN_5
+//định nghiã trạng thái nút nhấn
+#define USER_PRESSED   GPIO_PIN_SET  //nhấn
+#define USER_RELEASED  GPIO_PIN_RESET  //thả
+
+#define UD_PRESSED       GPIO_PIN_RESET //NHẤN
+#define UD_RELEASED      GPIO_PIN_SET // THẢ
+//định nghĩa thời gian giữ
+#define HOLD_TIME_2S     200   //2 giây
+
+static uint16_t hold_counter = 0; //đếm số lần interrup khi nút được giữ
+static uint8_t KeyReg0 = USER_RELEASED;
+static uint8_t KeyReg1 = USER_RELEASED;
+static uint8_t KeyReg2 = USER_RELEASED;
+
+/* UP BUTTON */
+static uint8_t UpReg0 = UD_RELEASED;
+static uint8_t UpReg1 = UD_RELEASED;
+static uint8_t UpReg2 = UD_RELEASED;
+
+/* DOWN BUTTON */
+static uint8_t DownReg0 = UD_RELEASED;
+static uint8_t DownReg1 = UD_RELEASED;
+static uint8_t DownReg2 = UD_RELEASED;
+void button_read(void) {
+	/* ===== USER BUTTON ===== */
+	KeyReg0 = KeyReg1;
+	KeyReg1 = KeyReg2;
+	KeyReg2 = HAL_GPIO_ReadPin(BUTTON_USER_PORT, BUTTON_USER_PIN);
+
+	if ((KeyReg0 == KeyReg1) && (KeyReg1 == KeyReg2)) {
+		if (KeyReg2 == USER_PRESSED) {
+			if (hold_counter < HOLD_TIME_2S) {
+				hold_counter++;
+				if (hold_counter == HOLD_TIME_2S) {
+					btn_hold = 1;
+					hold_counter = 0;
+				}
+			}
+		} else {
+			if (hold_counter > 0 && hold_counter < HOLD_TIME_2S)
+				btn_click = 1;
+			hold_counter = 0;
+		}
+	}
+	/* ===== UP BUTTON ===== */
+	UpReg0 = UpReg1;
+	UpReg1 = UpReg2;
+	UpReg2 = HAL_GPIO_ReadPin(BTN_UP_PORT, BTN_UP_PIN);
+
+	if ((UpReg0 == UpReg1) && (UpReg1 == UpReg2)) {
+		if (UpReg2 == UD_PRESSED)
+			btn_up = 1;
+	}
+
+	/* ===== DOWN BUTTON ===== */
+	DownReg0 = DownReg1;
+	DownReg1 = DownReg2;
+	DownReg2 = HAL_GPIO_ReadPin(BTN_DOWN_PORT, BTN_DOWN_PIN);
+
+	if ((DownReg0 == DownReg1) && (DownReg1 == DownReg2)) {
+		if (DownReg2 == UD_PRESSED )
+			btn_down = 1;
+	}
+}
+
+BUTTON.H
+/*
+ * button.h
+ *
+ *  Created on: Jan 19, 2026
+ *      Author: qdm2.anam
+ */
+
+#ifndef INC_BUTTON_H_
+#define INC_BUTTON_H_
+#include "main.h"
+
+
+void button_read(void);
+
+#endif /* INC_BUTTON_H_ */
+FSM.C
+/*
+ * fsm.c
+ *
+ *  Created on: Jan 20, 2026
+ *      Author: DELL
+ */
+#include "main.h"
+#include "fsm.h"
+#include "global.h"
+#include "stdio.h"
+#include "string.h"
+#include "RTC.h"
+extern UART_HandleTypeDef huart3;
+static uint16_t time_print_tick = 0;
+#define SETTING_TIMEOUT_TICK   3000
+
+void fsm_run(void) {
+	switch (mode) {
+	case MODE_TIME:
+		time_print_tick++;
+		if (time_print_tick >= 100) {
+			time_print_tick = 0;
+			sprintf(buf, "TIME: %02d:%02d:%02d | DATE: %02d/%02d/%04d\r\n",
+					hour, minute, second, day, month, year);
+			HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf), 100);
+		}
+		// TODO: hiển thị thời gian
+		if (btn_click) {
+			mode = MODE_SENSOR;
+			btn_click = 0;
+		} else {
+			if (btn_hold) {
+
+//			min_unit = minute % 10;
+//			min_ten = minute / 10;
+//			hour_unit = hour % 10;
+//			hour_ten = hour / 10;
+				sprintf(buf, "SETTING MODE\r\nNHAP HANG DON VI CUA PHUT\r\n");
+				HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf), 100);
+				mode = MODE_SETTING;
+				setting_step = SET_MIN_UNIT;
+				btn_hold = 0;
+			}
+		}
+		break;
+
+	case MODE_SENSOR:
+		// TODO: hiển thị cảm biến
+		if (btn_click) {
+			mode = MODE_TIME;
+			btn_click = 0;
+		}
+		break;
+
+	case MODE_SETTING:
+		// TODO: xử lý setting
+		if (btn_click || btn_up || btn_down || btn_hold) {
+			setting_timeout = 0;
+		}
+//		if (btn_hold) {
+//			mode = MODE_TIME;
+//			setting_step = SET_MIN_UNIT;
+//			btn_hold = 0;
+//			setting_timeout = 0;
+//			break;
+//		}
+		switch (setting_step) {
+		case SET_MIN_UNIT:
+			if (btn_up) {
+				min_unit++;
+				if (min_unit > 9)
+					min_unit = 0;
+				sprintf(buf, "HANG DON VI CUA PHUT: %d \r\n", min_unit);
+				HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf), 100);
+				btn_up = 0;
+			}
+
+			if (btn_down) {
+				if (min_unit == 0)
+					min_unit = 9;
+				else
+					min_unit--;
+				sprintf(buf, "HANG DON VI CUA PHUT: %d \r\n", min_unit);
+				HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf), 100);
+				btn_down = 0;
+			}
+			if (btn_click) {
+				sprintf(buf, "SETTING MODE\r\nNHAP HANG CHUC CUA PHUT\r\n");
+				HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf), 100);
+				setting_step = SET_MIN_TEN;
+				btn_click = 0;
+			}
+			break;
+
+		case SET_MIN_TEN:
+			if (btn_up) {
+				min_ten++;
+				if (min_ten > 5)
+					min_ten = 0;
+				sprintf(buf, "HANG CHUC CUA PHUT: %d \r\n", min_ten);
+				HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf), 100);
+				btn_up = 0;
+			}
+
+			if (btn_down) {
+				if (min_ten == 0)
+					min_ten = 5;
+				else
+					min_ten--;
+				sprintf(buf, "HANG CHUC CUA PHUT: %d \r\n", min_ten);
+				HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf), 100);
+				btn_down = 0;
+			}
+			if (btn_click) {
+				sprintf(buf, "SETTING MODE\r\nNHAP HANG DON VI CUA GIO\r\n");
+				HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf), 100);
+				setting_step = SET_HOUR_UNIT;
+				btn_click = 0;
+			}
+			break;
+
+		case SET_HOUR_UNIT:
+			if (btn_up) {
+				hour_unit++;
+				if (hour_unit > 9)
+					hour_unit = 0;
+				sprintf(buf, "HANG DON VI CUA GIO: %d \r\n", hour_unit);
+				HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf), 100);
+				btn_up = 0;
+			}
+
+			if (btn_down) {
+				if (hour_unit == 0)
+					hour_unit = 9;
+				else
+					hour_unit--;
+				sprintf(buf, "HANG DON VI CUA GIO: %d \r\n", hour_unit);
+				HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf), 100);
+				btn_down = 0;
+			}
+			if (btn_click) {
+				sprintf(buf, "SETTING MODE\r\nNHAP HANG CHUC CUA GIO\r\n");
+				HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf), 100);
+				setting_step = SET_HOUR_TEN;
+				btn_click = 0;
+			}
+			break;
+
+		case SET_HOUR_TEN:
+			if (btn_up) {
+				hour_ten++;
+				if (hour_unit <= 3) {
+					if (hour_ten > 2)
+						hour_ten = 0;
+				} else {
+					if (hour_ten > 1)
+						hour_ten = 0;
+				}
+				sprintf(buf, "HANG CHUC CUA GIO: %d \r\n", hour_ten);
+				HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf), 100);
+				btn_up = 0;
+			}
+			if (btn_down) {
+				if (hour_unit <= 3) {
+					if (hour_ten == 0)
+						hour_ten = 2;
+				} else {
+					if (hour_ten == 0)
+						hour_ten = 1;
+					sprintf(buf, "HANG CHUC CUA GIO: %d \r\n", hour_ten);
+					HAL_UART_Transmit(&huart3, (uint8_t*) buf, strlen(buf),
+							100);
+				}
+
+				btn_down = 0;
+			}
+			if (btn_hold) {
+				hour = hour_ten * 10 + hour_unit;
+				minute = min_ten * 10 + min_unit;
+				rtc_write_time();
+				mode = MODE_TIME;
+				setting_step = SET_MIN_UNIT;
+
+				btn_hold = 0;
+			}
+			break;
+		}
+		break;
+	}
+	if (mode == MODE_SETTING) {
+		setting_timeout++;
+		if (setting_timeout >= SETTING_TIMEOUT_TICK) {
+			mode = MODE_TIME;
+			setting_timeout = 0;
+		}
+	} else {
+		setting_timeout = 0;
+	}
+}
+
+FSM.H 
+/*
+ * fsm.h
+ *
+ *  Created on: Jan 20, 2026
+ *      Author: DELL
+ */
+
+#ifndef INC_FSM_H_
+#define INC_FSM_H_
+
+void fsm_run(void);
+
+
+#endif /* INC_FSM_H_ */
+GLOBAL.C
+/*
+ * global.c
+ *
+ *  Created on: Jan 20, 2026
+ *      Author: qdm2.anam
+ */
+
+#include "global.h"
+
+int setting_timeout = 0;
+//khởi động hệ thống từ mode hiển thị thời gia
+system_mode_t mode = MODE_TIME;
+
+//bắt đầu setting ở hàng đơn vị của phút
+setting_step_t setting_step = SET_MIN_UNIT;
+
+int btn_click = 0;
+int btn_hold  = 0;
+int btn_up    = 0;
+int btn_down  = 0;
+char buf[128];
+
+uint8_t min_unit = 0;
+uint8_t min_ten  = 0;
+uint8_t hour_unit = 0;
+uint8_t hour_ten  = 0;
+
+uint8_t hour   = 12;
+uint8_t minute = 0;
+uint8_t second = 0;
+
+uint8_t day   = 1;
+uint8_t month = 1;
+uint16_t year = 2026;
+GLOBAL.H 
+/*
+ * global.h
+ *
+ *  Created on: Jan 20, 2026
+ *      Author: qdm2.anam
+ */
+
+#ifndef INC_GLOBAL_H_
+#define INC_GLOBAL_H_
+#include <stdint.h>
+//các mode của hệ thống
+typedef enum {
+    MODE_TIME = 0,
+    MODE_SENSOR,
+    MODE_SETTING
+} system_mode_t;
+extern system_mode_t mode;
+
+//Các mode của setting
+typedef enum {
+    SET_MIN_UNIT = 0,
+    SET_MIN_TEN,
+    SET_HOUR_UNIT,
+    SET_HOUR_TEN
+} setting_step_t;
+extern setting_step_t setting_step;
+
+//Cờ của button
+extern int btn_click;
+extern int btn_hold;
+extern int btn_up;
+extern int btn_down;
+extern char buf[128];
+// Thời gian
+extern uint8_t hour;
+extern uint8_t minute;
+extern uint8_t second;
+extern uint8_t day;
+extern uint8_t month;
+extern uint16_t year;
+
+// Giá trị setting
+extern int setting_timeout;
+extern uint8_t min_unit;
+extern uint8_t min_ten;
+extern uint8_t hour_unit;
+extern uint8_t hour_ten;
+#endif /* INC_GLOBAL_H_ */
+RTC.H 
+/*
+ * RTC.h
+ *
+ *  Created on: Jan 21, 2026
+ *      Author: DELL
+ */
+
+#ifndef SRC_RTC_H_
+#define SRC_RTC_H_
+#include "main.h"
+void rtc_read_time(void);
+void rtc_write_time(void);
+
+#endif /* SRC_RTC_H_ */
+rtc.c 
+/*
+ * RTC.c
+ *
+ *  Created on: Jan 21, 2026
+ *      Author: DELL
+ */
+#include "RTC.h"
+#include "global.h"
+#include "main.h"
+
+extern RTC_HandleTypeDef hrtc;
+void rtc_read_time(void)
+{
+    RTC_TimeTypeDef sTime;
+    RTC_DateTypeDef sDate;
+
+    HAL_RTC_GetTime(&hrtc, &sTime, RTC_FORMAT_BIN);
+    HAL_RTC_GetDate(&hrtc, &sDate, RTC_FORMAT_BIN);
+
+    hour   = sTime.Hours;
+    minute = sTime.Minutes;
+    second = sTime.Seconds;
+
+    day   = sDate.Date;
+    month = sDate.Month;
+    year  = 2000 + sDate.Year;
+}
+void rtc_write_time(void)
+{
+    RTC_TimeTypeDef sTime;
+    RTC_DateTypeDef sDate;
+
+    sTime.Hours   = hour;
+    sTime.Minutes = minute;
+    sTime.Seconds = 0;
+
+    sDate.Date  = day;
+    sDate.Month = month;
+    sDate.Year  = year - 2000;
+
+    HAL_RTC_SetTime(&hrtc, &sTime, RTC_FORMAT_BIN);
+    HAL_RTC_SetDate(&hrtc, &sDate, RTC_FORMAT_BIN);
+}
